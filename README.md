@@ -3,8 +3,9 @@
 **The command line for the llmserde stack: call models, and tame what they
 return.**
 
-> **Public source for 0.1.0.** Build from the revisions in
-> `release/manifest.json` while publication to crates.io is pending.
+> **Version 0.1.0.** Check the [release record](https://llmserde.org/launch.html)
+> for crates.io availability or build from the revisions in
+> [`release/manifest.json`](https://github.com/llmserde/llmserde-cli/blob/main/release/manifest.json).
 
 `llmserde-cli` is the human-facing surface of the `llmserde` family. It does two
 jobs, and they compose:
@@ -59,14 +60,14 @@ composing model calls into application behaviour is a different layer.
 
 ## 📦 Installation
 
-Use the registry command below only after crates.io publication and a fresh
-install are verified in the family launch record:
+Once [crates.io](https://crates.io/crates/llmserde-cli) lists version 0.1.0,
+install it with Cargo.
 
 ```bash
 cargo install llmserde-cli --version 0.1.0 --locked
 ```
 
-Until then, build from source:
+To build from source, first clone the sibling repositories listed below.
 
 ```bash
 git clone https://github.com/llmserde/llmserde-cli.git
