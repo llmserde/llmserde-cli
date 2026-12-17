@@ -60,8 +60,8 @@ composing model calls into application behaviour is a different layer.
 
 ## 📦 Installation
 
-Once [crates.io](https://crates.io/crates/llmserde-cli) lists version 0.1.0,
-install it with Cargo.
+On amd64 Debian or Ubuntu, use the [signed APT archive or download the .deb](APT.md).
+On systems with Rust 1.88 or newer, install [0.1.0 from crates.io](https://crates.io/crates/llmserde-cli/0.1.0) with Cargo.
 
 ```bash
 cargo install llmserde-cli --version 0.1.0 --locked
