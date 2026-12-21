@@ -1,14 +1,29 @@
 # llmserde-cli
 
-**The command line for the llmserde stack: call models, and tame what they
-return.**
+LLMSerde parses untrusted LLM output into typed objects with an audit report.
 
-> **Version 0.1.0.** Check the [release record](https://llmserde.org/launch.html)
-> for crates.io availability or build from the revisions in
-> [`release/manifest.json`](https://github.com/llmserde/llmserde-cli/blob/main/release/manifest.json).
+Use the CLI to inspect model output locally or call a model from your shell.
 
-`llmserde-cli` is the human-facing surface of the `llmserde` family. It does two
-jobs, and they compose:
+## Install and try it
+
+Install [the CLI](https://crates.io/crates/llmserde-cli/0.1.0) with Rust 1.88 or newer.
+For Debian and Ubuntu on amd64, you can also use [APT or a standalone .deb](https://llmserde.org/install.html#debian-and-ubuntu).
+
+```sh
+cargo install llmserde-cli --version 0.1.0 --locked
+```
+
+Inspect a reply offline. No API key is needed.
+
+```sh
+printf '%s\n' 'Scores [8, 9,]' | llmserde-cli sanitize --report
+```
+
+The report shows that the original syntax failed and the effective syntax
+passed. The accepted value is `[8, 9]`.
+[Read the report](https://llmserde.org/getting-started.html#inspect-a-cli-result).
+
+## Commands
 
 - **Call a model** (`chat`, `stream`) — build a canonical request, send it
   through [`llmserde-client`](https://github.com/llmserde/llmserde-client),
@@ -58,14 +73,7 @@ composing model calls into application behaviour is a different layer.
 
 ---
 
-## 📦 Installation
-
-On amd64 Debian or Ubuntu, use the [signed APT archive or download the .deb](APT.md).
-On systems with Rust 1.88 or newer, install [0.1.0 from crates.io](https://crates.io/crates/llmserde-cli/0.1.0) with Cargo.
-
-```bash
-cargo install llmserde-cli --version 0.1.0 --locked
-```
+## Build from source
 
 To build from source, first clone the sibling repositories listed below.
 
