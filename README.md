@@ -1,8 +1,10 @@
 # llmserde-cli
 
-LLMSerde parses untrusted LLM output into typed objects with an audit report.
+Parse saved model replies, inspect what changed, and validate JSON against a
+local schema. The CLI can also send prompts and stream replies through
+[`llmserde-client`](https://github.com/llmserde/llmserde-client).
 
-Use the CLI to inspect model output locally or call a model from your shell.
+[Try the parser in your browser](https://llmserde.org/#try) · [Batch processing](#jsonl-batch-parsing-offline) · [Exit codes](#exit-codes)
 
 ## Install and try it
 
@@ -13,121 +15,58 @@ For Debian and Ubuntu on amd64, you can also use [APT or a standalone .deb](http
 cargo install llmserde-cli --version 0.1.0 --locked
 ```
 
-Inspect a reply offline. No API key is needed.
+Try the document tagger from the homepage without an API key.
 
 ```sh
-printf '%s\n' 'Scores [8, 9,]' | llmserde-cli sanitize --report
+printf '%s\n%s' 'Suggested tags:' '{"tags":["rust","json"],}' | llmserde-cli sanitize --report
 ```
 
-The report shows that the original syntax failed and the effective syntax
-passed. The accepted value is `[8, 9]`.
-[Read the report](https://llmserde.org/getting-started.html#inspect-a-cli-result).
+The value is `{"tags":["rust","json"]}`. The [report](https://llmserde.org/getting-started.html#inspect-a-cli-result)
+records both `extract_candidate` and `syntax_normalization`. Remove the trailing
+comma and run the command again. The tags stay the same and only extraction
+remains in the operations list.
 
 ## Commands
 
-- **Call a model** (`chat`, `stream`) — build a canonical request, send it
-  through [`llmserde-client`](https://github.com/llmserde/llmserde-client),
-  print the answer.
-- **Tame what a model returned** (`sanitize`, `validate`) — offline extraction and parsing through the `llmserde` core, with
-  explicit recovery and optional local schema validation. `sanitize --report`
-  preserves acceptance evidence; value-only commands discard that report.
+| Command | Use it to |
+| --- | --- |
+| `sanitize` | Select one JSON value from text. Add `--report` for the decision and its evidence. |
+| `validate` | Parse a reply and check the value against a local JSON Schema. |
+| `batch` | Process saved replies from JSONL and emit a result for each line. |
+| `preflight` | Inspect configuration offline, including which profiles are available. |
+| `providers` | List compiled Chat profiles and credential variable names. |
+| `chat`, `stream` | Send a prompt and print the reply or its chunks. |
+| `responses` | Run an OpenAI Responses request using its native request format. |
 
-Put them together and the whole stack is one command:
-
-```console
-$ llmserde-cli chat --provider anthropic --model "${ANTHROPIC_MODEL:?select an available Messages model}" \
-    --schema incident.schema.json \
-    "Classify this incident: $(cat incident.log)"
-{
-  "service": "auth",
-  "severity": "high"
-}
-```
-
-This is a usage example, not a recorded live request. A successful command
-reports local schema acceptance of the selected value; it does not establish
-factual correctness, application invariants, or authorization.
-
-Parser diagnostics omit normalized input snapshots. Instance validation
-failures report the error count. A failed HTTP status retains its status and
-retry information in human diagnostics. Successful raw output and accepted
-values can contain the original application data.
-
-**It implements no transport of its own.** Endpoints, authentication, timeouts
-and SSE framing all belong to `llmserde-client`; parsing belongs to `llmserde`.
-This binary is their shell surface. It is also deliberately not an agent runner
-— there is no `agent`, `graph`, `workflow` or `tool-loop` command here, because
-composing model calls into application behaviour is a different layer.
-
----
-
-## 🎯 Features
-
-- **Format Sanitization**: Removes trailing commas, `//` and `/* */` comments, BOM and CRLF from raw LLM output.
-- **Markdown Extraction**: Strips conversational fluff (`"Sure! Here is the JSON:"`) and extracts JSON bodies specifically from inside markdown fences (```json ... ```).
-- **Truncation Repair**: Explicitly opts into closing truncated JSON strings/arrays/objects (e.g., when the LLM hits its `max_tokens` limit).
-- **Schema Validation**: Provides on-the-fly validation of the extracted JSON against a provided JSON Schema (Draft 7 / 2020-12).
-- **Model Calls**: `chat` and `stream` against the documented OpenAI, Anthropic, Google, Mistral, Ollama, `llama.cpp` and vLLM surfaces. A configurable OpenAI-compatible endpoint is not a guarantee of every host's features.
-- **Composable**: `chat --sanitize` and `chat --schema` run the answer straight through the sanitizer and your schema, so a model that will not stop talking still yields valid JSON.
-- **High Performance**: `sanitize` and `validate` are pure synchronous Rust — no async runtime is even started for them, no model endpoint is needed. No performance guarantee is made here.
-
----
+Run `llmserde-cli --help` for the commands in your build and
+`llmserde-cli sanitize --help` for command-specific options.
+Provider commands depend on the enabled features.
 
 ## Build from source
 
-To build from source, first clone the sibling repositories listed below.
+Follow [the checkout instructions](CONTRIBUTING.md#the-family-layout) to
+clone the four sibling dependencies. From the CLI directory, choose a build.
 
-```bash
-git clone https://github.com/llmserde/llmserde-cli.git
-cd llmserde-cli
-cargo install --path .
+```sh
+# All providers
+cargo install --locked --path .
+
+# Anthropic only
+cargo install --locked --path . --no-default-features --features anthropic
+
+# Offline parsing and configuration checks, without the HTTP stack
+cargo install --locked --path . --no-default-features
 ```
 
-Building from source also requires [`llmserde`](https://github.com/llmserde/llmserde),
-[`llmserde-client`](https://github.com/llmserde/llmserde-client),
-[`llmserde-providers`](https://github.com/llmserde/llmserde-providers) and
-[`llmserde-jsonschema`](https://github.com/llmserde/llmserde-jsonschema)
-cloned as sibling directories — see the [family layout notes](https://github.com/llmserde/llmserde#working-on-the-family-locally).
+## Usage
 
-Providers are features, so you can build only what you will use:
+### Parse a saved reply
 
-```bash
-cargo install --path . --no-default-features --features anthropic
-```
+`sanitize` reads from standard input or `--file`. By default it rejects
+duplicate keys and competing values. Use `--report` to see why a reply failed.
+For example, save this model reply as `llm_output.txt`.
 
-With no provider feature at all you get the original tool — `sanitize` and
-`validate`, and no HTTP stack linked whatsoever:
-
-```bash
-cargo install --path . --no-default-features
-```
-
-CI asserts that second build links no `reqwest`, `rustls`, `hyper` or `tokio`,
-because `sanitize` on a megabyte of logs should not be paying for TLS.
-
----
-
-## 🚀 Usage Specifications
-
-`llmserde-cli` accepts data via **Standard Input (stdin)** or via explicitly provided **file paths**. 
-
-### 1. Basic Sanitization (`sanitize`)
-
-Takes messy LLM output and repairs it into valid JSON.
-
-```bash
-# Using standard input (pipes)
-cat llm_output.txt | llmserde-cli sanitize
-
-# Using direct file input
-llmserde-cli sanitize --file ./llm_output.txt
-
-# Saving to an output file
-llmserde-cli sanitize --file ./llm_output.txt -o ./clean_output.json
-```
-
-**Example Input (`llm_output.txt`):**
-```text
+````text
 Here is your requested configuration:
 ```json
 {
@@ -137,9 +76,14 @@ Here is your requested configuration:
 }
 ```
 Enjoy!
+````
+
+```sh
+llmserde-cli sanitize --file llm_output.txt
 ```
 
-**Output:**
+The command extracts the fenced object and normalizes its syntax.
+
 ```json
 {
   "server": "localhost",
@@ -148,121 +92,43 @@ Enjoy!
 }
 ```
 
-### 2. Schema Validation (`validate`)
+### Validate a value against a schema
 
-Sanitizes the generated output and enforces strict compliance against a JSON Schema. If the output fails validation, the CLI exits with a non-zero status code and provides a detailed error message.
+Save this schema as `config.schema.json`. It requires an integer port.
 
-```bash
-# Validate extracted JSON against a local schema file
-cat llm_output.txt | llmserde-cli validate --schema ./user_schema.json
-
-# Extract, sanitize, validate, and write output if successful
-llmserde-cli validate --file ./llm_output.txt --schema ./user_schema.json --output ./valid_user.json
-```
-
-### 3. Truncation Repair (`--repair-truncation`)
-
-Sometimes LLMs stop mid-generation. The `--repair-truncation` flag uses aggressive bracket matching to seamlessly close the structure.
-
-```bash
-echo '{"key": "value", "list": [1, 2, 3' | llmserde-cli sanitize --repair-truncation
-```
-
-**Output:**
 ```json
-{"key": "value", "list": [1, 2, 3]}
+{"type":"object","required":["port"],"properties":{"port":{"type":"integer"}}}
 ```
 
----
-
-## 🛠 Command Line Interface Reference
-
-```text
-Usage: llmserde-cli <COMMAND>
-
-Commands:
-  preflight  Inspect model configuration offline; never contacts an endpoint
-  batch      Parse JSONL records carrying model-output text
-  responses  Execute a native OpenAI Responses request (openai-responses feature)
-  sanitize   Extract and repair JSON from raw LLM output
-  validate   Sanitize JSON and validate it against a JSON Schema file
-  chat       Send a prompt to a model and print the answer
-  stream     Send a prompt to a model and print the answer as it arrives
-  providers  List the providers this binary was compiled with
-  help       Print this message or the help of the given subcommand(s)
-
-Options:
-  -h, --help     Print help
-  -V, --version  Print version
+```sh
+llmserde-cli validate --file llm_output.txt --schema config.schema.json --output valid_config.json
+printf '%s' '{"port":"8080"}' | llmserde-cli validate --schema config.schema.json
 ```
 
-Options belong to the subcommands, not to the top-level command. These are
-reference excerpts; run `<command> --help` for the exact options compiled into
-your binary. Provider/model commands depend on enabled features.
+The first command writes the validated object. The second exits with code
+`2` and prints `validation failed (1 error(s))` on stderr. The diagnostic
+gives the error count and omits the instance data.
 
-### Subcommand: `sanitize`
+### Call a model
 
-```text
-  -f, --file <FILE>        Input file. Reads from stdin when omitted
-  -o, --output <OUTPUT>    Output file. Writes to stdout when omitted
-      --repair-truncation  Attempt to close truncated JSON (e.g. when max_tokens was hit)
-      --report             Emit a versioned acceptance or rejection envelope
-      --salvage-nested      Independently allow nested salvage (requires --report)
-      --candidate-selection <POLICY>  reject_ambiguous, first, last (report mode)
+With a configured Anthropic account, set `ANTHROPIC_MODEL` to an available
+Messages model and run the following command. This sends a real request and
+validates the reply locally against the schema above.
+
+```sh
+llmserde-cli chat --provider anthropic --model "${ANTHROPIC_MODEL:?select an available Messages model}" \
+  --schema config.schema.json 'Return JSON with an integer port for HTTPS.'
 ```
 
-### Subcommand: `validate`
-
-```text
-  -f, --file <FILE>        Input file. Reads from stdin when omitted
-  -s, --schema <SCHEMA>    (REQUIRED) JSON Schema file (Draft 7 / 2020-12)
-  -o, --output <OUTPUT>    Output file for the sanitized JSON (written only on success)
-      --repair-truncation  Attempt to close truncated JSON before validating
-```
-
-### Subcommand: `chat`
-
-```text
-  -p, --provider <PROVIDER>   A compiled profile; see `llmserde-cli providers`
-  -m, --model <MODEL>         Model identifier, as the provider spells it
-      --base-url <URL>        Endpoint override: gateway, proxy, local server
-      --api-key-env <VAR>     Read the key from this variable instead of the default
-      --timeout <SECS>        Request timeout
-  -s, --system <SYSTEM>       System instruction, prepended as a system message
-      --temperature <T>       Sampling temperature
-      --max-tokens <N>        Cap on generated tokens
-      --request <FILE>        A canonical ChatRequest as JSON, instead of the flags
-  -F, --format <FORMAT>       text (default), canonical, raw
-      --sanitize              Run the answer through the sanitizer before printing
-      --schema <FILE>         Sanitize the answer and validate it (implies --sanitize)
-      --repair-truncation     Attempt to close truncated JSON in the answer
-  -o, --output <OUTPUT>       Output file. Writes to stdout when omitted
-  [PROMPT]                    The user message. Read from stdin when omitted
-```
-
-### Subcommand: `stream`
-
-Shares model/request options with `chat`, but not its sanitizer, schema,
-recovery or output-file options. Adds:
-
-```text
-      --json  Print each canonical chunk as a JSON line instead of the text
-```
-
-Text arrives on stdout and is flushed per chunk, so it can be watched. A stream
-that fails halfway ends the line before printing the error.
-
-### Subcommand: `providers`
-
-Prints what this binary can reach, where each provider points by default, and
-which environment variables its key is read from. No network.
+`--schema` implies `--sanitize`. Your application still checks the facts and
+decides whether to use the result. Successful outputs can contain original
+application data. Treat captured replies and reports as private.
 
 ### Credentials
 
-**API keys are read from the environment only.** There is no `--api-key` flag,
-because an argument lands in shell history and in `ps` output, where a
-credential has no business being. Use `--api-key-env` to name a variable other
-than the default.
+The CLI reads API keys from the environment. Pass the variable name to
+`--api-key-env` to override the default. Keep key values out of command
+arguments, where shell history and process listings can expose them.
 
 Credentialed hosted profiles read an `LLMSERDE_`-prefixed name first and the vendor's
 conventional one second — `LLMSERDE_OPENAI_API_KEY`, then `OPENAI_API_KEY`. Run
@@ -308,82 +174,62 @@ for field mappings, application-object checks and the supported Chat scope.
 
 ### What `--repair-truncation` means
 
-Recovery has two independent opt-ins, each announced on stderr when used:
+Recovery requires explicit options. Each option can be used independently.
 
-- **`--repair-truncation`** — open delimiters and strings are closed, so
-  `{"key": "trunc` becomes `{"key": "trunc"}`. Valid JSON, but the value is not
-  what the model meant to emit.
-- **`sanitize --report --salvage-nested`** — a complete value found inside a delimiter that never
-  closed is accepted. This recovers real output, but for
-  `{"tool":"x","args":["a","b"]` it can yield just `["a","b"]`.
+- `--repair-truncation` closes open delimiters or strings. For example,
+  `{"key": "trunc` becomes `{"key": "trunc"}`. The string can still be incomplete.
+- `sanitize --report --salvage-nested` can accept a complete value inside
+  an unfinished container. For `{"tool":"x","args":["a","b"]` the value
+  may be just `["a","b"]`.
 
-Neither flag enables the other. With both disabled, incomplete input exits `1`
-rather than being repaired or salvaged. Ordinary extraction and permitted syntax
-normalization still apply; this is not whole-input strict JSON validation.
-The same size limits apply either way: 2 MiB of raw
-input and 1 MiB per extracted candidate.
+Inspect `report.outcome.was_repaired` and `report.outcome.was_salvaged`
+when using `--report`. Without either option, incomplete input can fail
+even when an inner value looks valid. The core limits raw input to 2 MiB
+and each extracted candidate to 1 MiB.
 
----
+## Integration examples
 
-## 🔗 Integration Examples
+### Inspect a captured Chat response
 
-### One command instead of a pipeline
+If you already have an OpenAI Chat response saved as `response.json`,
+extract the assistant text with `jq` and pipe it into the parser.
 
-`chat` replaces the curl-and-jq dance, because the answer never has to leave the
-tool to be cleaned up:
-
-```bash
-llmserde-cli chat --provider openai --model "${OPENAI_MODEL:?select an available Chat model}" --sanitize \
-  "Extract the fields as JSON: $(cat ticket.txt)" | jq '.my_target_field'
+```sh
+jq -er '.choices[0].message.content' response.json | llmserde-cli sanitize --report
 ```
 
-### Bash Scripting (cURL + jq)
-
-The pipeline still works, and is what you want when something else is already
-doing the fetching — a response captured earlier, a provider this binary has no
-adapter for, a log file:
-
-```bash
-curl https://api.openai.com/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer $OPENAI_API_KEY" \
-  -d '{...}' | \
-  jq -r '.choices[0].message.content' | \
-  llmserde-cli sanitize | \
-  jq '.my_target_field'
-```
-
-### Handling a provider failure
-
-Exit code `4` covers provider failures including unavailable models. Check the
-diagnostic before retrying. For a transient rate limit, respect the suggested
-delay and cap the number of attempts. For a retired model, select a current
-Messages model available to your account before running the command again.
-
-### Data Pipelines (Python)
-If you do not want to use the Python native bindings (`llmserde`), you can shell out to `llmserde-cli` in a data pipeline. For many captured replies, prefer its bounded `batch` command over starting one process per input.
+### Call the CLI from Python
 
 ```python
+import json
 import subprocess
 
-def sanitize_llm_text(raw_text: str) -> str:
-    process = subprocess.run(
-        ["llmserde-cli", "sanitize", "--repair-truncation"],
-        input=raw_text.encode("utf-8"),
-        capture_output=True,
-        check=True
+def inspect_reply(text):
+    result = subprocess.run(
+        ["llmserde-cli", "sanitize", "--report"],
+        input=text, text=True, capture_output=True,
     )
-    return process.stdout.decode("utf-8")
+    if result.returncode not in (0, 1):
+        result.check_returncode()
+    return json.loads(result.stdout)
 ```
 
----
+For multiple saved replies, use [batch](#jsonl-batch-parsing-offline)
+or the [Python package](https://llmserde.org/install.html#python).
 
-## 🚦 Exit Codes
-- `0`: Success (JSON successfully extracted, sanitized, and/or validated).
-- `1`: Parsing rejection (including ambiguity, duplicate keys, numeric policy, limits, incomplete input or deserialization failure).
-- `2`: Validation Error (The sanitized JSON did not precisely match the provided `--schema`).
-- `3`: IO Error (File missing, permission denied, bad schema, missing API key, contradictory flags).
-- `4`: Provider Error (the model call failed: transport, authentication, an HTTP status, a broken stream, or unsuccessful/missing model completion). Separate from `1` on purpose — "the model refused" and "the model answered with something unparseable" want different handling, and collapsing them means a retry loop cannot tell a 429 from bad JSON.
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | Parser or batch record rejection, including incomplete input or ambiguous candidates |
+| 2 | Schema validation failed, preflight rejected the configuration, or command-line usage was invalid |
+| 3 | I/O or configuration error, such as a missing key or invalid schema file |
+| 4 | Provider failure, including a transport error, unsuccessful completion or broken stream |
+
+Check the diagnostic before retrying. For a transient rate limit, respect the
+suggested delay and limit retries. For a retired model, choose an available model.
+
 ## Native Responses
 
 The `openai-responses` feature (included in `all-providers`) adds a separate
@@ -411,7 +257,6 @@ validates output locally; it does not request provider-side schema constraints.
 For the first release, start with OpenAI Chat, OpenAI Responses or Anthropic.
 See the [support policy](https://github.com/llmserde/llmserde/blob/main/docs/SUPPORT.md)
 for other adapters' evidence limits and the extension plan.
-
 
 ## Completion and preservation boundaries
 
@@ -454,7 +299,7 @@ Ordinary Unicode text remains readable. This affects terminal rendering only:
 raw/structured JSON payload values remain unchanged, and successful model text
 on stdout is still model content rather than a terminal-sanitized display API.
 
-### Hugging Face Inference Providers
+## Hugging Face Inference Providers
 
 With the `openai` feature, `chat` and `stream` accept `--provider hugging-face`.
 Set `HF_TOKEN` securely, then use `--model 'owner/served-model:provider'` with a
@@ -462,7 +307,7 @@ currently served pair. `LLMSERDE_HF_TOKEN` takes precedence; `--api-key-env VAR`
 selects another credential variable. The profile reuses the client transport.
 See the [HF guide](https://github.com/llmserde/llmserde-client/blob/main/docs/HUGGING_FACE.md)
 for endpoint overrides, explicit upstream attribution and limitations.
-Offline loopback tests cover this entry point; live-provider checks are **NOT RUN**.
+Loopback tests cover this entry point. Live-provider checks remain open.
 `chat --schema` validates locally and does not request provider-side constraints.
 
 ## Qwen/Kimi and offline preflight
@@ -492,6 +337,38 @@ configuration success does not establish model availability or schema enforcemen
 Exit codes: 0 configured, 2 rejected configuration, 3 output I/O failure. Endpoint
 user-info, queries, fragments, whitespace and non-HTTP schemes are refused.
 Keep credentials in the named environment variables, never in endpoint paths.
+
+## Native Ollama
+
+`chat`, `stream` and `preflight` accept `--provider ollama-native` with the
+`ollama` feature. Its default root is `http://localhost:11434` (override with
+`--base-url` or `LLMSERDE_OLLAMA_NATIVE_BASE_URL`). `ollama` continues to identify
+the distinct `/v1/chat/completions` compatibility surface.
+
+```bash
+llmserde-cli preflight --provider ollama-native --model YOUR_INSTALLED_MODEL
+llmserde-cli chat --provider ollama-native --model YOUR_INSTALLED_MODEL 'Return {"local":true}'
+llmserde-cli stream --provider ollama-native --model YOUR_INSTALLED_MODEL --json 'Say hello'
+```
+
+For native `format`, `think`, `options` and conversation history, pass a JSON
+`--request` file. `--max-tokens` maps to `options.num_predict`; `--temperature`
+maps to `options.temperature`. `--schema` validates the answer locally; native
+`format` constrains generation separately. No tools are executed.
+
+`python3 scripts/verify-ollama-native.py /absolute/path/to/llmserde-cli` exercises
+an installed CLI against synthetic loopback HTTP. Add `--model EXACT_LOCAL_TAG`
+to opt into two real calls to an already installed model on localhost:11434.
+The script never downloads a model and records server/model and binary identity.
+Local inference requires suitable hardware and available model weights.
+
+## Multiple streamed choices
+
+`stream` text output selects choice index **0**, independent of chunk array order.
+Only that choice determines text-mode completion and refusal; a missing index 0
+or unsuccessful completion fails. Transport/provider errors still fail the stream.
+`stream --json` emits all canonical choices with their indices and retains the
+existing whole-stream completion checks. Partial stdout is not proof of success.
 
 ## JSONL batch parsing (offline)
 
@@ -527,47 +404,12 @@ with zero rows; no complete-suite or nonempty-input claim follows from that exit
 The command is available without model/HTTP/TLS features and is not a provider
 Batch API, retry mechanism or task scheduler.
 
-
-### Native Ollama
-
-`chat`, `stream` and `preflight` accept `--provider ollama-native` with the
-`ollama` feature. Its default root is `http://localhost:11434` (override with
-`--base-url` or `LLMSERDE_OLLAMA_NATIVE_BASE_URL`). `ollama` continues to identify
-the distinct `/v1/chat/completions` compatibility surface.
-
-```bash
-llmserde-cli preflight --provider ollama-native --model YOUR_INSTALLED_MODEL
-llmserde-cli chat --provider ollama-native --model YOUR_INSTALLED_MODEL 'Return {"local":true}'
-llmserde-cli stream --provider ollama-native --model YOUR_INSTALLED_MODEL --json 'Say hello'
-```
-
-For native `format`, `think`, `options` and conversation history, pass a JSON
-`--request` file. `--max-tokens` maps to `options.num_predict`; `--temperature`
-maps to `options.temperature`. `--schema` validates the answer locally; native
-`format` constrains generation separately. No tools are executed.
-
-`python3 scripts/verify-ollama-native.py /absolute/path/to/llmserde-cli` exercises
-an installed CLI against synthetic loopback HTTP. Add `--model EXACT_LOCAL_TAG`
-to opt into two real calls to an already installed model on localhost:11434.
-The script never downloads a model and records server/model and binary identity.
-Local inference requires suitable hardware and available model weights.
-
-### Multiple streamed choices
-
-`stream` text output selects choice index **0**, independent of chunk array order.
-Only that choice determines text-mode completion and refusal; a missing index 0
-or unsuccessful completion fails. Transport/provider errors still fail the stream.
-`stream --json` emits all canonical choices with their indices and retains the
-existing whole-stream completion checks. Partial stdout is not proof of success.
-
 ## Contributing and security
 
 Patches, fixtures and provider reports are welcome — see
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 [SECURITY.md](SECURITY.md) explains how we handle vulnerability reports.
-
-## Contact
 
 General questions go to [hello@llmserde.org](mailto:hello@llmserde.org).
 Report suspected vulnerabilities privately to [security@llmserde.org](mailto:security@llmserde.org).

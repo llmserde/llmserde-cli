@@ -21,9 +21,6 @@ macro_rules! diagnostic {
     };
 }
 
-// The model-facing half. Behind the `model` feature, which any provider feature
-// turns on, so `--no-default-features` builds the parsing tool with no HTTP
-// stack linked at all.
 #[cfg(feature = "model")]
 mod model;
 
@@ -33,23 +30,8 @@ mod responses;
 #[cfg(feature = "model")]
 use model::{Format, ModelArgs};
 
-// ---------------------------------------------------------------------------
-// Exit codes (matches README spec)
-// ---------------------------------------------------------------------------
-// 0 — success
-// 1 — parse / sanitization error (no recoverable JSON)
-// 2 — validation error (JSON found but fails schema)
-// 3 — I/O error (file missing, permission denied, bad schema JSON)
-// 4 — the provider call failed (transport, auth, status, stream)
-//
-// 4 is separate from 1 on purpose. "the model refused" and "the model answered
-// with something unparseable" want different handling in a script, and
-// collapsing them means a retry loop cannot tell a 429 from bad JSON.
-
-// ---------------------------------------------------------------------------
-// CLI definition
-// ---------------------------------------------------------------------------
-
+// Keep provider failures (exit 4) separate from rejected text (exit 1).
+// A script may retry a rate-limited request while quarantining invalid JSON.
 #[derive(Parser)]
 #[command(
     name = "llmserde-cli",
@@ -175,10 +157,6 @@ enum Command {
     Providers,
 }
 
-// ---------------------------------------------------------------------------
-// Entry point
-// ---------------------------------------------------------------------------
-
 fn main() {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
@@ -239,10 +217,6 @@ fn main() {
     process::exit(exit_code);
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 /// Read all bytes from a file path or stdin.
 fn read_input(file: Option<&PathBuf>) -> Result<String> {
     match file {
@@ -271,7 +245,6 @@ fn write_output(dest: Option<&PathBuf>, content: &str) -> Result<()> {
             handle
                 .write_all(content.as_bytes())
                 .context("writing stdout")?;
-            // Trailing newline for shell friendliness.
             handle.write_all(b"\n").context("writing stdout")
         }
     }
@@ -288,10 +261,6 @@ fn io_error_exit(err: &anyhow::Error) -> i32 {
     diagnostic!("error: {err}");
     3
 }
-
-// ---------------------------------------------------------------------------
-// sanitize
-// ---------------------------------------------------------------------------
 
 fn run_report(
     file: Option<PathBuf>,
@@ -354,8 +323,7 @@ fn run_sanitize(file: Option<PathBuf>, output: Option<PathBuf>, repair_truncatio
 /// which meant `--repair-truncation` silently bypassed both limits and kept the
 /// entire normalized payload in the error instead of the core's capped snapshot.
 fn sanitizer_for(repair_truncation: bool) -> JsonSanitizer {
-    // Truncation repair and nested salvage are independent opt-ins. The
-    // command applies its separately selected salvage policy below.
+    // Only report mode supports explicitly selecting nested salvage.
     let config = ParseConfig::new()
         .with_error_input_capture(false)
         .with_repair_truncated(repair_truncation)
@@ -391,10 +359,6 @@ fn parse_reporting_approximations(
 
     Ok(outcome.value)
 }
-
-// ---------------------------------------------------------------------------
-// schema checking, shared by `validate` and `chat --schema`
-// ---------------------------------------------------------------------------
 
 /// Validate `value` against the schema at `schema_path`.
 ///
@@ -432,17 +396,12 @@ fn check_against_schema(value: &serde_json::Value, schema_path: &PathBuf) -> Res
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// validate
-// ---------------------------------------------------------------------------
-
 fn run_validate(
     file: Option<PathBuf>,
     schema_path: PathBuf,
     output: Option<PathBuf>,
     repair_truncation: bool,
 ) -> i32 {
-    // 1. Read and sanitize input.
     let raw = match read_input(file.as_ref()) {
         Ok(s) => s,
         Err(e) => return io_error_exit(&e),
@@ -454,12 +413,10 @@ fn run_validate(
         Err(e) => return parse_error_exit(e),
     };
 
-    // 2-3. Load, compile and validate.
     if let Err(code) = check_against_schema(&json_value, &schema_path) {
         return code;
     }
 
-    // 4. Write output on success.
     let pretty =
         serde_json::to_string_pretty(&json_value).expect("serializing Value is infallible");
     if let Err(e) = write_output(output.as_ref(), &pretty) {
@@ -468,14 +425,6 @@ fn run_validate(
     0
 }
 
-// ---------------------------------------------------------------------------
-// chat / stream / providers
-//
-// All of this is behind the `model` feature, which any provider feature turns
-// on. Without one the binary is the parsing tool it started as, and links no
-// HTTP stack at all.
-// ---------------------------------------------------------------------------
-
 /// Log a provider failure and return exit code 4.
 #[cfg(feature = "model")]
 fn provider_error_exit(error: &llmserde_client::ClientError) -> i32 {
@@ -483,11 +432,7 @@ fn provider_error_exit(error: &llmserde_client::ClientError) -> i32 {
     4
 }
 
-/// Build the async runtime the model-facing commands need.
-///
-/// Built here rather than by a `#[tokio::main]` on `main`, so `sanitize` and
-/// `validate` -- which touch no network and are the reason this tool is fast on
-/// a megabyte of logs -- never start a reactor at all.
+/// Start a runtime only for commands that make network requests.
 #[cfg(feature = "model")]
 fn runtime() -> Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_current_thread()
@@ -515,8 +460,7 @@ fn run_chat(
     repair_truncation: bool,
     output: Option<PathBuf>,
 ) -> i32 {
-    // `--schema` is `--sanitize` plus a check: validating the model's prose
-    // against a JSON Schema is not a thing anyone means.
+    // Schema validation applies to the selected JSON value.
     let sanitize = sanitize || schema.is_some();
     if sanitize && format != Format::Text {
         diagnostic!(
@@ -579,9 +523,7 @@ fn run_chat(
         },
         Format::Text => {
             let Some(text) = model::assistant_text(&response) else {
-                // A response whose only content is a tool call, or a content
-                // shape this build cannot render. Saying so beats printing an
-                // empty line that looks like an empty answer.
+                // A tool-only response has no displayable text.
                 diagnostic!(
                     "error: the model returned no text content; \
                      use --format canonical to see the whole response"
@@ -651,9 +593,7 @@ fn run_stream(args: ModelArgs, json: bool) -> i32 {
             let chunk = match chunk {
                 Ok(chunk) => chunk,
                 Err(e) => {
-                    // A stream that fails halfway has already printed real
-                    // output. End the line before the error so the two do not
-                    // run together on the terminal.
+                    // Keep the diagnostic on its own line after partial output.
                     if wrote_text {
                         let _ = writeln!(handle);
                     }
@@ -693,8 +633,7 @@ fn run_stream(args: ModelArgs, json: bool) -> i32 {
             if write!(handle, "{text}").is_err() {
                 return 3;
             }
-            // Flushed per chunk: a stream the reader cannot see arrive is just
-            // a slow non-streaming call.
+            // Flush each chunk even when stdout is piped.
             if handle.flush().is_err() {
                 return 3;
             }
@@ -737,15 +676,9 @@ fn run_providers() -> i32 {
     0
 }
 
-// ---------------------------------------------------------------------------
-// Unit + integration tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // --- sanitize unit tests ---
 
     #[test]
     fn sanitize_trailing_comma_and_comment() {
@@ -816,8 +749,6 @@ Enjoy!"#;
         assert_eq!(result["x"], 1);
     }
 
-    // --- validate unit tests ---
-
     #[test]
     fn validate_passes_matching_schema() {
         let raw = r#"{"name": "Alice", "age": 30}"#;
@@ -838,8 +769,6 @@ Enjoy!"#;
         let compiled = jsonschema::validator_for(&schema_value).unwrap();
         assert!(compiled.iter_errors(&json_value).count() > 0);
     }
-
-    // --- exit-code integration tests using tempfile ---
 
     /// Write `content` to a temp file and return the path.
     fn tmp_file(content: &str) -> tempfile::NamedTempFile {

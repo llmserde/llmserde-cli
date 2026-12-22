@@ -1,69 +1,59 @@
-# Contributing
+# Contributing to llmserde-cli
 
-Thanks for considering a contribution.
+For a documentation fix, edit the relevant Markdown file. To report a
+parsing issue, include the CLI version, exact command, synthetic input,
+expected output and observed exit code. The [browser demo](https://llmserde.org/#try)
+can help reduce a reply to a small example. Saved tests include raw text.
+Keep credentials, private prompts and user data out of issues.
 
 ## The family layout
 
-Each crate lives in its own repository under
-[llmserde](https://github.com/llmserde), and they depend on each other
-through sibling `path` dependencies. Clone them next to one another:
+To build the CLI, clone it and its four Cargo path dependencies into the
+same parent directory.
 
 ```bash
 mkdir llmserde-family && cd llmserde-family
-for repo in llmserde llmserde-providers llmserde-jsonschema \
-            llmserde-typed llmserde-client llmserde-cli llmserde-bindings; do
+for repo in llmserde llmserde-providers llmserde-jsonschema llmserde-client llmserde-cli; do
   git clone "https://github.com/llmserde/$repo.git"
 done
+cd llmserde-cli
 ```
 
-CI reproduces this layout by checking out the siblings alongside the repo under
-test. A change spanning crates needs a PR per repository; link them to each
-other in the descriptions.
+CI uses the revisions in [release/manifest.json](release/manifest.json).
+For changes spanning repositories, link the pull requests to one another.
 
-## What CI enforces
+## Local checks
 
-Run these before opening a PR:
-
-```bash
-cargo test --all-features
-cargo clippy --all-features --all-targets -- -D warnings
+```sh
 cargo fmt --all --check
-cargo doc --no-deps --all-features
-cargo build --all-features            # on the crate's MSRV toolchain
+cargo test --locked --no-default-features
+cargo test --locked --all-features
+cargo clippy --locked --all-features --all-targets -- -D warnings
 ```
 
-`llmserde` additionally must pass `cargo test --no-default-features --all-targets`.
+The parser-only build must work without HTTP or TLS dependencies.
+For changes to feature gates, also build with a single Chat provider and
+test the standalone Responses feature.
 
-## What we look for
+```sh
+cargo build --locked --no-default-features --features anthropic
+cargo test --locked --no-default-features --features openai-responses
+```
 
-**Tests must be able to fail for the right reason.** An earlier audit found the
-suite green while real OpenAI, Gemini and Anthropic payloads were being rejected
-or silently stripped, because the fixtures encoded the implementation's
-assumptions instead of the vendors' contracts. Similarly, GBNF tests searched
-for substrings and so passed against a grammar that could not parse anything.
+## Choosing a test
 
-Concretely:
+- For shell behavior, assert the exit code and inspect stdout and stderr
+  independently. For a JSON result, check the relevant fields. See
+  [tests/report.rs](tests/report.rs) and [tests/batch_preflight.rs](tests/batch_preflight.rs).
+- For a provider response, derive expectations from vendor documentation or
+  a redacted capture. Protocol fixtures belong in
+  [llmserde-providers](https://github.com/llmserde/llmserde-providers/tree/main/conformance).
+- Keep parsing bounded and recovery explicit. Exercise the default rejection
+  alongside any opt-in recovery path. For performance changes, check how work
+  grows with input size.
 
-- Vendor behaviour is proven with payloads copied from vendor documentation, in
-  the providers repository's `tests/vendor_wire_contract_tests.rs` and the
-  conformance corpus it feeds. Do not derive a fixture from what the code
-  currently produces.
-- Assert structural properties, not substring presence.
-- A performance fix needs a test that pins the complexity class, not the
-  wall-clock time.
-
-**Untrusted input.** Model output and provider responses are attacker-
-influenceable. New parsing paths need bounds, and anything reachable from a
-parse must not panic. See `SECURITY.md` for the threat model.
-
-**Approximations are explicit.** Anything that guesses is opt-in, defaults to
-off, and is reported through the outcome type. Do not add silent recovery.
-
-## Commit messages
-
-Explain why the change is correct, not only what changed. If you are fixing a
-defect, state how it manifested — a reproduction in the message is worth more
-than a description.
+Explain how to reproduce the original problem in the pull request. Report
+suspected vulnerabilities privately using [SECURITY.md](SECURITY.md).
 
 ## Licence
 
